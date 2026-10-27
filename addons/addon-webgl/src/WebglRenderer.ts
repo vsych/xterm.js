@@ -716,6 +716,17 @@ export class WebglRenderer extends Disposable implements IRenderer {
   }
 
   private _setCanvasDevicePixelDimensions(width: number, height: number): void {
+    // The observer is here to correct rounding, so only a size within rounding of the computed one
+    // is a correction. Under device pixel ratio emulation (DevTools device mode, a Playwright
+    // `deviceScaleFactor`) Chromium reports `devicePixelContentBoxSize` at the *physical* ratio,
+    // and adopting it would leave the drawing buffer a different size from the viewport the glyph
+    // renderer draws into — with GL's origin at the bottom-left, the top rows and right columns
+    // fall off the buffer.
+    const tolerance = Math.ceil(this._devicePixelRatio) + 1;
+    if (Math.abs(width - this.dimensions.device.canvas.width) > tolerance ||
+        Math.abs(height - this.dimensions.device.canvas.height) > tolerance) {
+      return;
+    }
     if (this._canvas.width === width && this._canvas.height === height) {
       return;
     }
