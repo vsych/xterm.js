@@ -216,7 +216,9 @@ export abstract class BaseRenderLayer extends Disposable implements IRenderLayer
     const fontWeight = isBold ? terminal.options.fontWeightBold : terminal.options.fontWeight;
     const fontStyle = isItalic ? 'italic' : '';
 
-    return `${fontStyle} ${fontWeight} ${terminal.options.fontSize! * this._coreBrowserService.dpr}px ${terminal.options.fontFamily}`;
+    // Trimmed: with no fontStyle the string starts with a space, and Chromium 156
+    // rejects that as a canvas font, leaving the context on '10px sans-serif'.
+    return `${fontStyle} ${fontWeight} ${terminal.options.fontSize! * this._coreBrowserService.dpr}px ${terminal.options.fontFamily}`.trim();
   }
 }
 

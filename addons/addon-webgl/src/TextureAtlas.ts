@@ -475,8 +475,10 @@ export class TextureAtlas implements ITextureAtlas {
 
     const fontWeight = bold ? this._config.fontWeightBold : this._config.fontWeight;
     const fontStyle = italic ? 'italic' : '';
+    // Trimmed: with no fontStyle the string starts with a space, and Chromium 156
+    // rejects that as a canvas font, leaving the context on '10px sans-serif'.
     this._tmpCtx.font =
-      `${fontStyle} ${fontWeight} ${this._config.fontSize * this._config.devicePixelRatio}px ${this._config.fontFamily}`;
+      `${fontStyle} ${fontWeight} ${this._config.fontSize * this._config.devicePixelRatio}px ${this._config.fontFamily}`.trim();
     this._tmpCtx.textBaseline = TEXT_BASELINE;
 
     const restrictedPowerlineGlyph = chars.length === 1 && isRestrictedPowerlineGlyph(chars.charCodeAt(0));
