@@ -32,13 +32,12 @@ export class MouseCoordsService implements IMouseCoordsService {
 
   public getMouseReportCoords(event: MouseEvent, element: HTMLElement): { col: number, row: number, x: number, y: number } | undefined {
     const coords = getCoordsRelativeToElement(getWindow(element), event, element);
-    if (!this._charSizeService.hasValidSize) {
+    // The coordinates can be NaN, for example when the element was removed from the DOM (the
+    // computed padding is empty) or when the event has no clientX/clientY
+    if (!Number.isFinite(coords[0]) || !Number.isFinite(coords[1])) {
       return undefined;
     }
-    // An event without a position (a synthetic one that never set clientX/Y)
-    // would otherwise come out as a NaN cell, which passes every range check
-    // and reaches the app as `ESC[<65;NaN;NaNM`. No position, no report.
-    if (!Number.isFinite(coords[0]) || !Number.isFinite(coords[1])) {
+    if (!this._charSizeService.hasValidSize) {
       return undefined;
     }
     coords[0] = Math.min(Math.max(coords[0], 0), this._renderService.dimensions.css.canvas.width - 1);
