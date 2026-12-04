@@ -8,7 +8,10 @@ import { MouseStateService } from '../../common/services/MouseStateService';
 import { CoreMouseAction, CoreMouseButton } from '../../common/Types';
 import { IBufferService, ICoreService, ILogService, IOptionsService } from '../../common/services/Services';
 import { OptionsService } from '../../common/services/OptionsService';
-import { MockCoreBrowserService, MockRenderService, MockSelectionService } from '../TestUtils.test';
+import { MockCharSizeService, MockCoreBrowserService, MockRenderService, MockSelectionService } from '../TestUtils.test';
+import { MouseCoordsService } from './MouseCoordsService';
+import { EventType as GestureEventType } from '../scrollable/touch';
+import jsdom = require('jsdom');
 
 function toBytes(s: string | undefined): number[] {
   if (!s) {
@@ -442,5 +445,115 @@ describe('MouseService multi-window', () => {
     } as any);
     assert.deepEqual(childDocument.removed, ['mouseup', 'mousemove']);
     assert.deepEqual(openDocument.removed, []);
+  });
+});
+
+describe('MouseService touch', () => {
+  const CELL_W = 10;
+  const CELL_H = 20;
+  let dom: jsdom.JSDOM;
+  let screenElement: HTMLElement;
+  let mouseStateService: MouseStateService;
+  let reports: string[];
+  let focused: number;
+  let optionsService: OptionsService;
+
+  /** A gesture event as Gesture builds one: a CustomEvent with fields set on it. */
+  function gesture(type: string, fields: { [key: string]: number | undefined }): Event {
+    const evt = dom.window.document.createEvent('CustomEvent');
+    evt.initEvent(type, false, true);
+    Object.assign(evt, fields);
+    return evt;
+  }
+
+  beforeEach(() => {
+    dom = new jsdom.JSDOM('');
+    screenElement = dom.window.document.createElement('div');
+    // jsdom computes no padding; without it the padding parse is NaN.
+    screenElement.style.padding = '0px';
+    dom.window.document.body.appendChild(screenElement);
+    reports = [];
+    focused = 0;
+    mouseStateService = new MouseStateService();
+    mouseStateService.activeEncoding = 'SGR';
+    optionsService = new OptionsService({});
+    const renderService = new MockRenderService();
+    renderService.dimensions.css.cell.width = CELL_W;
+    renderService.dimensions.css.cell.height = CELL_H;
+    renderService.dimensions.css.canvas.width = CELL_W * 80;
+    renderService.dimensions.css.canvas.height = CELL_H * 24;
+    const mouseService = new MouseService(
+      renderService,
+      new MouseCoordsService(new MockCharSizeService(CELL_W, CELL_H), renderService),
+      mouseStateService,
+      {
+        triggerDataEvent: (data: string) => reports.push(data),
+        triggerBinaryEvent: (data: string) => reports.push(data),
+        decPrivateModes: { applicationCursorKeys: false }
+      } as any,
+      { buffer: { hasScrollback: false } as any, cols: 80, rows: 24 } as any,
+      optionsService,
+      new TestSelectionService(),
+      logService,
+      new MockCoreBrowserService()
+    );
+    mouseService.bindMouse({
+      element: createTestMouseTargetElement(),
+      screenElement,
+      document: { addEventListener: () => {}, removeEventListener: () => {} } as any
+    }, () => {}, () => focused++);
+  });
+
+  describe('tap', () => {
+    it('should send a left press and release at the tapped cell when the app reports clicks', () => {
+      mouseStateService.activeProtocol = 'VT200';
+      screenElement.dispatchEvent(gesture(GestureEventType.TAP, { clientX: 3 * CELL_W + 5, clientY: 2 * CELL_H + 5 }));
+      assert.deepEqual(reports, ['\x1b[<0;4;3M', '\x1b[<0;4;3m']);
+    });
+
+    it('should send only the press under X10, which has no releases', () => {
+      mouseStateService.activeProtocol = 'X10';
+      mouseStateService.activeEncoding = 'DEFAULT';
+      screenElement.dispatchEvent(gesture(GestureEventType.TAP, { clientX: 5, clientY: 5 }));
+      assert.deepEqual(reports.map(toBytes), [[0x1b, 0x5b, 0x4d, 0x20, 0x21, 0x21]]);
+    });
+
+    it('should send nothing without mouse reporting', () => {
+      screenElement.dispatchEvent(gesture(GestureEventType.TAP, { clientX: 5, clientY: 5 }));
+      assert.deepEqual(reports, []);
+    });
+
+    it('should honour mouseEventsRequireAlt, which a tap cannot satisfy', () => {
+      mouseStateService.activeProtocol = 'VT200';
+      optionsService.options.mouseEventsRequireAlt = true;
+      screenElement.dispatchEvent(gesture(GestureEventType.TAP, { clientX: 5, clientY: 5 }));
+      assert.deepEqual(reports, []);
+    });
+
+    it('should send nothing for a tap without a position', () => {
+      mouseStateService.activeProtocol = 'VT200';
+      screenElement.dispatchEvent(gesture(GestureEventType.TAP, {}));
+      assert.deepEqual(reports, []);
+    });
+
+    it('should not move focus', () => {
+      mouseStateService.activeProtocol = 'VT200';
+      screenElement.dispatchEvent(gesture(GestureEventType.TAP, { clientX: 5, clientY: 5 }));
+      assert.equal(focused, 0);
+    });
+  });
+
+  describe('scroll as wheel', () => {
+    it('should report at the touch position', () => {
+      mouseStateService.activeProtocol = 'VT200';
+      screenElement.dispatchEvent(gesture(GestureEventType.CHANGE, { translationY: -CELL_H, clientX: 15, clientY: 45 }));
+      assert.deepEqual(reports, ['\x1b[<65;2;3M']);
+    });
+
+    it('should drop a change with no position (inertia) rather than report a NaN cell', () => {
+      mouseStateService.activeProtocol = 'VT200';
+      screenElement.dispatchEvent(gesture(GestureEventType.CHANGE, { translationY: -CELL_H }));
+      assert.deepEqual(reports, []);
+    });
   });
 });

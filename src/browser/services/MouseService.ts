@@ -99,6 +99,7 @@ export class MouseService implements IMouseService {
     register(Gesture.addTarget(target.screenElement));
     register(addDisposableListener(target.screenElement, GestureEventType.START, () => this._handleTouchStart()));
     register(addDisposableListener(target.screenElement, GestureEventType.CHANGE, (e: IGestureEvent) => this._handleTouchChange(ctx, e)));
+    register(addDisposableListener(target.screenElement, GestureEventType.TAP, (e: IGestureEvent) => this._handleTap(ctx, e)));
   }
 
   private _sendEvent(ctx: IMouseBindContext, ev: MouseEvent | WheelEvent): boolean {
@@ -295,6 +296,35 @@ export class MouseService implements IMouseService {
 
   private _handleTouchStart(): void {
     this._touchScrollAccumulator = 0;
+  }
+
+  /**
+   * A tap is a left click to an app that asked for mouse reports. Gesture
+   * default-prevents the touchstart, so the browser's compatibility
+   * mousedown/mouseup never fire and this is the only way a tap can reach the
+   * app. The press and release go through `_sendEvent`, like a real click's,
+   * so protocol restrictions (X10 reports the press only), encodings and
+   * `mouseEventsRequireAlt` all apply. Without mouse reporting a tap does
+   * nothing here.
+   */
+  private _handleTap(ctx: IMouseBindContext, e: IGestureEvent): void {
+    if (!this._mouseStateService.areMouseEventsActive) {
+      return;
+    }
+    const click = (type: 'mousedown' | 'mouseup', buttons: number): MouseEvent => ({
+      type,
+      button: CoreMouseButton.LEFT,
+      buttons,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false
+    }) as MouseEvent;
+    if (this._sendEvent(ctx, click('mousedown', 1))) {
+      this._sendEvent(ctx, click('mouseup', 0));
+    }
   }
 
   private _handleTouchChange(ctx: IMouseBindContext, e: IGestureEvent): void {

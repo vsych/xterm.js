@@ -35,6 +35,12 @@ export class MouseCoordsService implements IMouseCoordsService {
     if (!this._charSizeService.hasValidSize) {
       return undefined;
     }
+    // An event without a position (a synthetic one that never set clientX/Y)
+    // would otherwise come out as a NaN cell, which passes every range check
+    // and reaches the app as `ESC[<65;NaN;NaNM`. No position, no report.
+    if (!Number.isFinite(coords[0]) || !Number.isFinite(coords[1])) {
+      return undefined;
+    }
     coords[0] = Math.min(Math.max(coords[0], 0), this._renderService.dimensions.css.canvas.width - 1);
     coords[1] = Math.min(Math.max(coords[1], 0), this._renderService.dimensions.css.canvas.height - 1);
     return {

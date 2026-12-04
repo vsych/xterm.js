@@ -145,6 +145,21 @@ interface ITouchData {
   rollingTimestamps: number[];
   rollingPageX: number[];
   rollingPageY: number[];
+  /**
+   * Where the finger last was, in client coordinates. Mouse reports are placed
+   * by `clientX`/`clientY`, so every event that may become one has to carry
+   * them — including the inertia that runs on after the finger has lifted.
+   */
+  lastClientX: number;
+  lastClientY: number;
+}
+
+/** A fixed point an inertia scroll is reported at: where the finger lifted. */
+interface IGesturePosition {
+  pageX: number;
+  pageY: number;
+  clientX: number;
+  clientY: number;
 }
 
 export interface IGestureEvent extends MouseEvent {
@@ -274,12 +289,16 @@ export class Gesture extends Disposable {
         initialPageY: touch.pageY,
         rollingTimestamps: [timestamp],
         rollingPageX: [touch.pageX],
-        rollingPageY: [touch.pageY]
+        rollingPageY: [touch.pageY],
+        lastClientX: touch.clientX,
+        lastClientY: touch.clientY
       };
 
       const evt = this._newGestureEvent(EventType.START, touch.target);
       evt.pageX = touch.pageX;
       evt.pageY = touch.pageY;
+      evt.clientX = touch.clientX;
+      evt.clientY = touch.clientY;
       this._dispatchEvent(evt);
     }
 
@@ -311,10 +330,17 @@ export class Gesture extends Disposable {
         && Math.abs(data.initialPageX - tail(data.rollingPageX)!) < 30
         && Math.abs(data.initialPageY - tail(data.rollingPageY)!) < 30) {
 
-        const evt = this._newGestureEvent(EventType.TAP, data.initialTarget);
-        evt.pageX = tail(data.rollingPageX)!;
-        evt.pageY = tail(data.rollingPageY)!;
-        this._dispatchEvent(evt);
+        // A touchend an earlier listener already default-prevented was taken
+        // by it (an embedder's own touch selection, say) — it is not a tap,
+        // and must not also land as a click in a mouse-reporting app.
+        if (!e.defaultPrevented) {
+          const evt = this._newGestureEvent(EventType.TAP, data.initialTarget);
+          evt.pageX = tail(data.rollingPageX)!;
+          evt.pageY = tail(data.rollingPageY)!;
+          evt.clientX = data.lastClientX;
+          evt.clientY = data.lastClientY;
+          this._dispatchEvent(evt);
+        }
 
       } else if (holdTime >= Gesture._holdDelay
 				&& Math.abs(data.initialPageX - tail(data.rollingPageX)!) < 30
@@ -323,6 +349,8 @@ export class Gesture extends Disposable {
         const evt = this._newGestureEvent(EventType.CONTEXT_MENU, data.initialTarget);
         evt.pageX = tail(data.rollingPageX)!;
         evt.pageY = tail(data.rollingPageY)!;
+        evt.clientX = data.lastClientX;
+        evt.clientY = data.lastClientY;
         this._dispatchEvent(evt);
 
       } else if (activeTouchCount === 1) {
@@ -337,10 +365,9 @@ export class Gesture extends Disposable {
         this._inertia(targetWindow, dispatchTo, timestamp,
           Math.abs(deltaX) / deltaT,
           deltaX > 0 ? 1 : -1,
-          finalX,
           Math.abs(deltaY) / deltaT,
           deltaY > 0 ? 1 : -1,
-          finalY
+          { pageX: finalX, pageY: finalY, clientX: data.lastClientX, clientY: data.lastClientY }
         );
       }
 
@@ -409,7 +436,13 @@ export class Gesture extends Disposable {
     }
   }
 
-  private _inertia(targetWindow: Window, dispatchTo: ReadonlyArray<EventTarget>, t1: number, vX: number, dirX: number, x: number, vY: number, dirY: number, y: number): void {
+  /**
+   * Momentum after the finger lifts. Each step is a CHANGE like a finger-down
+   * one, positioned where the finger lifted — the way a trackpad's momentum
+   * wheel events stay at the pointer — so a listener reading `clientX`/`clientY`
+   * (a wheel report to a mouse-aware app) never sees them unset.
+   */
+  private _inertia(targetWindow: Window, dispatchTo: ReadonlyArray<EventTarget>, t1: number, vX: number, dirX: number, vY: number, dirY: number, pos: IGesturePosition): void {
     this._handle = DomUtils.scheduleAtNextAnimationFrame(targetWindow, () => {
       const now = Date.now();
 
@@ -434,10 +467,14 @@ export class Gesture extends Disposable {
       const evt = this._newGestureEvent(EventType.CHANGE);
       evt.translationX = deltaPosX;
       evt.translationY = deltaPosY;
+      evt.pageX = pos.pageX;
+      evt.pageY = pos.pageY;
+      evt.clientX = pos.clientX;
+      evt.clientY = pos.clientY;
       dispatchTo.forEach(d => d.dispatchEvent(evt));
 
       if (!stopped) {
-        this._inertia(targetWindow, dispatchTo, now, vX, dirX, x + deltaPosX, vY, dirY, y + deltaPosY);
+        this._inertia(targetWindow, dispatchTo, now, vX, dirX, vY, dirY, pos);
       }
     });
   }
@@ -474,6 +511,8 @@ export class Gesture extends Disposable {
       data.rollingPageX.push(touch.pageX);
       data.rollingPageY.push(touch.pageY);
       data.rollingTimestamps.push(timestamp);
+      data.lastClientX = touch.clientX;
+      data.lastClientY = touch.clientY;
     }
 
     if (this._dispatched) {
